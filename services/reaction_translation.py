@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ class ReactionTranslationService:
     def __init__(self, bot):
         self.bot = bot
         self._cache: OrderedDict[TranslationCacheKey, str] = OrderedDict()
+        self._in_flight: dict[TranslationCacheKey, asyncio.Task[str]] = {}
         self._user_requests: dict[int, deque[float]] = defaultdict(deque)
         self.card_ids: dict[tuple[int, str], int] = {}
         self.card_source_hashes: dict[tuple[int, str], str] = {}
@@ -80,9 +82,31 @@ class ReactionTranslationService:
             self._cache.move_to_end(key)
             return cached
 
-        translated = await self.bot.ai.translate(text, language)
+        task = self._in_flight.get(key)
+        if task is None:
+            task = asyncio.create_task(self._translate_uncached(key, text))
+            self._in_flight[key] = task
+
+            def finished(result: asyncio.Task[str]) -> None:
+                self._in_flight.pop(key, None)
+                # Observe failures even when all callers have cancelled.
+                if not result.cancelled():
+                    result.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
+    async def _translate_uncached(self, key: TranslationCacheKey, text: str) -> str:
+        translated = await self.bot.ai.translate(text, key.language)
         if not translated or not translated.strip():
-            translated = Config.ERROR_MSG
+            return Config.ERROR_MSG
+        if translated in {
+            Config.ERROR_MSG,
+            Config.TIMEOUT_MSG,
+            Config.EMPTY_MSG,
+            Config.INCOMPLETE_OUTPUT_MSG,
+        } or translated.endswith(f"\n\n{Config.INCOMPLETE_OUTPUT_MSG}"):
+            return translated
 
         self._cache[key] = translated
         self._cache.move_to_end(key)

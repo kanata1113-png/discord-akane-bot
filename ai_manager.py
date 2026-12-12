@@ -130,6 +130,7 @@ class AiManager:
             model=Config.FAST_MODEL,
             max_tokens=1500,
             reasoning_effort=Config.FAST_REASONING_EFFORT,
+            route="translation",
             feature="translation",
         )
 
@@ -141,6 +142,7 @@ class AiManager:
             model=Config.FAST_MODEL,
             max_tokens=1000,
             reasoning_effort=Config.FAST_REASONING_EFFORT,
+            route="definition",
             feature="definition",
         )
 
@@ -152,5 +154,6 @@ class AiManager:
             model=Config.CHAT_MODEL,
             max_tokens=1000,
             reasoning_effort=Config.CHAT_REASONING_EFFORT,
+            route="summary",
             feature="summary",
         )

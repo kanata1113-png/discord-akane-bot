@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 
 import pytest
@@ -116,3 +117,21 @@ async def test_store_transaction_rolls_back_on_failure(tmp_path):
         ).fetchone()
 
     assert row is None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_guild_settings_updates_preserve_independent_columns(tmp_path):
+    manager = DatabaseManager(str(tmp_path / "akane.db"))
+    await manager.init()
+    await manager.set_config(20, "welcome_ch", 300)
+    await asyncio.gather(
+        manager.set_config(10, "welcome_ch", 100),
+        manager.set_config(10, "log_ch", 200),
+    )
+    assert await manager.get_config(10, "welcome_ch") == 100
+    assert await manager.get_config(10, "log_ch") == 200
+    assert await manager.get_config(20, "welcome_ch") == 300
+    assert await manager.get_config(20, "log_ch") is None
+
+    with pytest.raises(ValueError, match="Invalid guild config column"):
+        await manager.set_config(10, "unknown", 400)

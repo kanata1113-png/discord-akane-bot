@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import discord
 
 from config import Config
@@ -12,17 +10,6 @@ TIER_TARGETS = (
     ("NORMAL", "normal", Config.CHAT_MODEL, Config.CHAT_REASONING_EFFORT, 25, 35),
     ("ADVANCED", "advanced", Config.REASONING_MODEL, Config.DEEP_REASONING_EFFORT, 10, 20),
 )
-
-
-def _command(group_cls, name: str):
-    for command in getattr(
-        group_cls,
-        "__discord_app_commands_group_children__",
-        (),
-    ):
-        if getattr(command, "name", None) == name:
-            return command
-    raise RuntimeError(f"admin command not found: {name}")
 
 
 def _tier_rows(routes: dict) -> list[tuple[str, str, int, float, int, int, str]]:
@@ -59,10 +46,10 @@ def _feature_efficiency_rows(usage: dict) -> list[str]:
     return rows or ["⏳ no feature samples yet"]
 
 
-async def _usage_dashboard(self, interaction: discord.Interaction) -> None:
-    executor = getattr(self.bot.ai, "executor", None)
+async def send_usage_dashboard(bot, interaction: discord.Interaction) -> None:
+    executor = getattr(bot.ai, "executor", None)
     telemetry = getattr(executor, "cost_telemetry", None)
-    routing = getattr(self.bot.ai, "routing_telemetry", None)
+    routing = getattr(bot.ai, "routing_telemetry", None)
     since = telemetry.month_start_utc() if telemetry else None
     usage = telemetry.summary(since=since) if telemetry else {
         "requests": 0,
@@ -239,48 +226,3 @@ async def _usage_dashboard(self, interaction: discord.Interaction) -> None:
         )
     )
     await interaction.response.send_message(embed=embed, ephemeral=True)
-
-
-def _status_wrapper(original: Callable):
-    async def wrapped(self, interaction: discord.Interaction) -> None:
-        await original(self, interaction)
-        if not interaction.response.is_done():
-            return
-        try:
-            message = await interaction.original_response()
-            if not message.embeds:
-                return
-            embed = message.embeds[0].copy()
-            for index, field in enumerate(embed.fields):
-                if field.name == "🧠 AI":
-                    embed.set_field_at(
-                        index,
-                        name="🧠 AI",
-                        value=(
-                            f"LIGHT: `{Config.FAST_MODEL}` / "
-                            f"`{Config.FAST_REASONING_EFFORT}`\n"
-                            f"NORMAL: `{Config.CHAT_MODEL}` / "
-                            f"`{Config.CHAT_REASONING_EFFORT}`\n"
-                            f"ADVANCED: `{Config.REASONING_MODEL}` / "
-                            f"`{Config.DEEP_REASONING_EFFORT}`"
-                        ),
-                        inline=False,
-                    )
-                    await interaction.edit_original_response(embed=embed)
-                    return
-        except Exception:
-            return
-
-    return wrapped
-
-
-def install_gpt6_admin_diagnostics(group_cls) -> None:
-    """Patch read-only admin diagnostics without touching mutations."""
-    if getattr(group_cls, "_gpt6_diagnostics_installed", False):
-        return
-
-    status_command = _command(group_cls, "status")
-    dashboard_command = _command(group_cls, "ai_usagedashboard")
-    status_command._callback = _status_wrapper(status_command.callback)
-    dashboard_command._callback = _usage_dashboard
-    group_cls._gpt6_diagnostics_installed = True
