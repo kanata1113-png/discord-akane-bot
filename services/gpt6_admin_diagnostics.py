@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import discord
 
 from config import Config
@@ -241,46 +239,11 @@ async def _usage_dashboard(self, interaction: discord.Interaction) -> None:
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-def _status_wrapper(original: Callable):
-    async def wrapped(self, interaction: discord.Interaction) -> None:
-        await original(self, interaction)
-        if not interaction.response.is_done():
-            return
-        try:
-            message = await interaction.original_response()
-            if not message.embeds:
-                return
-            embed = message.embeds[0].copy()
-            for index, field in enumerate(embed.fields):
-                if field.name == "🧠 AI":
-                    embed.set_field_at(
-                        index,
-                        name="🧠 AI",
-                        value=(
-                            f"LIGHT: `{Config.FAST_MODEL}` / "
-                            f"`{Config.FAST_REASONING_EFFORT}`\n"
-                            f"NORMAL: `{Config.CHAT_MODEL}` / "
-                            f"`{Config.CHAT_REASONING_EFFORT}`\n"
-                            f"ADVANCED: `{Config.REASONING_MODEL}` / "
-                            f"`{Config.DEEP_REASONING_EFFORT}`"
-                        ),
-                        inline=False,
-                    )
-                    await interaction.edit_original_response(embed=embed)
-                    return
-        except Exception:
-            return
-
-    return wrapped
-
-
 def install_gpt6_admin_diagnostics(group_cls) -> None:
     """Patch read-only admin diagnostics without touching mutations."""
     if getattr(group_cls, "_gpt6_diagnostics_installed", False):
         return
 
-    status_command = _command(group_cls, "status")
     dashboard_command = _command(group_cls, "ai_usagedashboard")
-    status_command._callback = _status_wrapper(status_command.callback)
     dashboard_command._callback = _usage_dashboard
     group_cls._gpt6_diagnostics_installed = True

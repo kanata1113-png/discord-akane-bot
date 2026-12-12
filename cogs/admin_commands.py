@@ -9,6 +9,7 @@ import pytz
 from discord import app_commands
 
 from config import Config
+from services.gpt6_admin_diagnostics import TIER_TARGETS
 from views.ticket_view import TicketView
 
 
@@ -318,10 +319,9 @@ class AdminCommands(app_commands.Group):
 
             embed.add_field(
                 name="🧠 AI",
-                value=(
-                    f"通常: `{Config.CHAT_MODEL}`\n"
-                    f"高推論: `{Config.REASONING_MODEL}`\n"
-                    f"高速: `{Config.FAST_MODEL}`"
+                value="\n".join(
+                    f"{label}: `{model}` / `{effort}`"
+                    for label, _, model, effort, _, _ in TIER_TARGETS
                 ),
                 inline=False
             )

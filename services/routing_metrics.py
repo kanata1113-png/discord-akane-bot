@@ -66,7 +66,6 @@ class RoutingTelemetry:
     @classmethod
     def tier_for_event(cls, event: dict[str, Any]) -> str:
         route = str(event.get("selected_route") or "")
-        model = event.get("model")
         effort = event.get("reasoning_effort")
         # All tiers use Luna; the execution route is authoritative.
         if route == "deep-reasoning":

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from discord.ext import commands, tasks
 
-from config import Config, JST
+from config import Config
 
 
 logger = logging.getLogger("AkaneBot")
