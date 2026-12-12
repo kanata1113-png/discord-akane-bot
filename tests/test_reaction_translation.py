@@ -1,4 +1,6 @@
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -114,3 +116,39 @@ def test_card_tracking_detects_edited_source():
 
     assert service.card_is_current(10, "English", "original") is True
     assert service.card_is_current(10, "English", "edited") is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_translation_survives_cancellation_of_one_caller():
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def translate(text, language):
+        started.set()
+        await release.wait()
+        return "same answer"
+
+    translate_mock = AsyncMock(side_effect=translate)
+    service = ReactionTranslationService(SimpleNamespace(ai=SimpleNamespace(translate=translate_mock)))
+    caller = asyncio.create_task(service.translate("こんにちは", "English"))
+    await started.wait()
+    duplicate = asyncio.create_task(service.translate("こんにちは", "English"))
+    await asyncio.sleep(0)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    release.set()
+    assert await duplicate == "same answer"
+    assert await service.translate("こんにちは", "English") == "same answer"
+    translate_mock.assert_awaited_once_with("こんにちは", "English")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_reply", [None, Config.TIMEOUT_MSG, Config.INCOMPLETE_OUTPUT_MSG])
+async def test_failed_translation_allows_a_later_retry(first_reply):
+    translate = AsyncMock(side_effect=[first_reply, "recovered"])
+    service = ReactionTranslationService(SimpleNamespace(ai=SimpleNamespace(translate=translate)))
+    assert await service.translate("こんにちは", "English") == (first_reply or Config.ERROR_MSG)
+    assert await service.translate("こんにちは", "English") == "recovered"
+    assert await service.translate("こんにちは", "English") == "recovered"
+    assert translate.await_count == 2
