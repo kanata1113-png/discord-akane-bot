@@ -2,11 +2,14 @@
 
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from app import create_bot
 from cogs.admin_runtime import AdminCommands
+from config import Config
 from cogs.background import BackgroundTasksCog, SCHEDULE_TZ
 from services.admin_capabilities import CONFIG_MONTHLY_SPEC
 
@@ -136,3 +139,73 @@ async def test_monthly_configuration_validates_target_before_db_write(
                 arguments={"rule_ch_id": 100, "target_ch_id": 200},
             )
         assert not writes
+
+
+@pytest.mark.asyncio
+async def test_registered_monthly_command_validates_before_overwriting(tmp_path, monkeypatch):
+    class Channel:
+        def __init__(self, identifier, sendable=True):
+            self.id = identifier
+            self.mention = f"<#{identifier}>"
+            self.sendable = sendable
+            self.send = AsyncMock()
+
+        def permissions_for(self, member):
+            return SimpleNamespace(view_channel=True, send_messages=self.sendable)
+
+    monkeypatch.setattr(Config, "DB_NAME", str(tmp_path / "monthly.db"))
+    monkeypatch.setattr("cogs.admin_commands.discord.TextChannel", Channel)
+    bot = create_bot()
+    try:
+        await bot.db.init()
+        await bot.load_extension("cogs.admin")
+        group = bot.tree.get_command("admin")
+        command = group.get_command("config_monthly")
+        rule, previous, target, forbidden, missing = (
+            Channel(100), Channel(200), Channel(201), Channel(202, sendable=False), Channel(203)
+        )
+        channels = {channel.id: channel for channel in (rule, previous, target, forbidden)}
+        guild = SimpleNamespace(id=5, me=object(), get_channel=channels.get)
+
+        async def configure(selected, administrator=True):
+            request = SimpleNamespace(
+                guild=guild,
+                user=SimpleNamespace(
+                    id=55, guild_permissions=SimpleNamespace(administrator=administrator)
+                ),
+                response=SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+            )
+            if await group.interaction_check(request):
+                await command.callback(command.binding, request, rule, selected)
+            return request.response.send_message.await_args
+
+        denied = await configure(previous, administrator=False)
+        assert "管理者専用" in denied.args[0]
+        assert await bot.services.maintenance.get_monthly_rules() == []
+        for selected in (previous, target):
+            reply = await configure(selected)
+            assert reply.kwargs == {"ephemeral": True}
+            assert f"通知先: {selected.mention}" in reply.args[0]
+
+        for selected in (forbidden, missing):
+            rejected = await configure(selected)
+            assert "保存できへんかった" in rejected.args[0]
+            assert rejected.kwargs == {"ephemeral": True}
+            assert await bot.services.maintenance.get_monthly_rules() == [(100, 201)]
+
+        fixed = datetime(2027, 1, 1, 7, tzinfo=ZoneInfo("Asia/Tokyo"))
+        monkeypatch.setattr("cogs.background.datetime", SimpleNamespace(now=lambda tz: fixed))
+        delivery_bot = SimpleNamespace(
+            services=bot.services,
+            get_channel=lambda identifier: None,
+            fetch_channel=AsyncMock(side_effect=channels.get),
+        )
+        await BackgroundTasksCog.loop_monthly.coro(SimpleNamespace(bot=delivery_bot))
+        delivery_bot.fetch_channel.assert_awaited_once_with(target.id)
+        target.send.assert_awaited_once()
+        assert rule.mention in target.send.await_args.args[0]
+        previous.send.assert_not_awaited()
+        forbidden.send.assert_not_awaited()
+    finally:
+        await bot.ai.client.close()
+        await bot.close()

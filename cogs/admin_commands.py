@@ -15,6 +15,33 @@ from views.ticket_view import TicketView
 logger = logging.getLogger("AkaneBot")
 
 
+class InvalidMonthlySettings(ValueError):
+    """The selected channels cannot be used for the monthly notification."""
+
+
+async def save_monthly_settings(db, guild, actor_id: int, rule_ch_id: int, target_ch_id: int) -> None:
+    rule_channel = guild.get_channel(rule_ch_id)
+    target_channel = guild.get_channel(target_ch_id)
+    if not isinstance(rule_channel, discord.TextChannel):
+        raise InvalidMonthlySettings("monthly_rule_channel_unavailable")
+    if not isinstance(target_channel, discord.TextChannel):
+        raise InvalidMonthlySettings("monthly_target_channel_unavailable")
+    bot_member = guild.me
+    if bot_member is None:
+        raise InvalidMonthlySettings("monthly_bot_member_unavailable")
+    permissions = target_channel.permissions_for(bot_member)
+    if not permissions.view_channel or not permissions.send_messages:
+        raise InvalidMonthlySettings("monthly_target_missing_send_permissions")
+    await db._execute(
+        "INSERT OR REPLACE INTO monthly_rules (guild_id, rule_ch, target_ch) VALUES (?, ?, ?)",
+        (guild.id, rule_ch_id, target_ch_id),
+    )
+    logger.info(
+        "Monthly notification configured | guild=%s rule=%s target=%s actor=%s",
+        guild.id, rule_ch_id, target_ch_id, actor_id,
+    )
+
+
 class AdminCommands(app_commands.Group):
 
     def __init__(self, bot):
@@ -636,30 +663,26 @@ class AdminCommands(app_commands.Group):
     ):
 
         try:
-
-            await self.bot.db._execute(
-                """
-                INSERT OR REPLACE
-                INTO monthly_rules
-                (
-                    guild_id,
-                    rule_ch,
-                    target_ch
-                )
-                VALUES (?, ?, ?)
-                """,
-                (
-                    interaction.guild.id,
-                    rule_ch.id,
-                    target_ch.id
-                )
+            await save_monthly_settings(
+                self.bot.db, interaction.guild, interaction.user.id, rule_ch.id, target_ch.id
             )
-
             await interaction.response.send_message(
                 "✅ 月次通知を設定したで。\n"
                 f"ルール: {rule_ch.mention}\n"
                 f"通知先: {target_ch.mention}",
                 ephemeral=True
+            )
+
+        except InvalidMonthlySettings as error:
+            logger.warning(
+                "Monthly configuration rejected | reason=%s guild=%s",
+                error,
+                interaction.guild.id,
+            )
+            await interaction.response.send_message(
+                "月次通知の設定を保存できへんかったで。"
+                "チャンネルの存在と茜の閲覧・投稿権限を確認してな。",
+                ephemeral=True,
             )
 
         except Exception as e:
