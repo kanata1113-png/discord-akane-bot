@@ -1,3 +1,8 @@
+from unittest.mock import AsyncMock
+
+import pytest
+
+from ai_manager import AiManager
 from benchmarks.quality_cost_evaluator_v01 import QualityCostCase, evaluate
 from config import Config
 from services.cost_policy import CostPolicy
@@ -139,3 +144,27 @@ def test_route_is_authoritative_over_historical_effort_labels():
         "reasoning_effort": "high",
         "model": Config.FAST_MODEL,
     }) == "normal"
+
+
+@pytest.mark.asyncio
+async def test_specialist_usage_tier_follows_actual_reasoning_effort():
+    ai = AiManager.__new__(AiManager)
+    ai.executor = AsyncMock()
+
+    await ai.summarize(["短い発言"])
+    await ai.translate("複雑な表現規制の論点", "English")
+    await ai.define_word("言論の自由")
+
+    usage = [
+        (call.kwargs["feature"], call.kwargs["reasoning_effort"],
+         RoutingTelemetry.tier_for_event({
+             "selected_route": call.kwargs["route"],
+             "reasoning_effort": call.kwargs["reasoning_effort"],
+         }))
+        for call in ai.executor.generate.await_args_list
+    ]
+    assert usage == [
+        ("summary", "medium", "normal"),
+        ("translation", "low", "light"),
+        ("definition", "low", "light"),
+    ]
