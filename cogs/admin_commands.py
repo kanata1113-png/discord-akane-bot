@@ -9,7 +9,7 @@ import pytz
 from discord import app_commands
 
 from config import Config
-from services.gpt6_admin_diagnostics import TIER_TARGETS
+from services.gpt6_admin_diagnostics import TIER_TARGETS, send_usage_dashboard
 from views.ticket_view import TicketView
 
 
@@ -387,107 +387,10 @@ class AdminCommands(app_commands.Group):
 
     @app_commands.command(
         name="ai_usagedashboard",
-        description="AI利用量・モデル振り分け・Jev Router状態を確認"
+        description="AI利用量・モデル振り分け・Jev Router状態を確認",
     )
     async def ai_usagedashboard(self, interaction: discord.Interaction):
-        executor = getattr(self.bot.ai, "executor", None)
-        telemetry = getattr(executor, "cost_telemetry", None)
-        routing = getattr(self.bot.ai, "routing_telemetry", None)
-        since = telemetry.month_start_utc() if telemetry else None
-        usage = telemetry.summary(since=since) if telemetry else {
-            "requests": 0, "input_tokens": 0, "output_tokens": 0,
-        }
-        previous_usage = telemetry.previous_month_summary() if telemetry else {
-            "requests": 0, "input_tokens": 0, "output_tokens": 0,
-        }
-        routes = routing.summary(since=since) if routing else {
-            "requests": 0, "by_model": {}, "jev_decisions": 0, "fallbacks": 0,
-            "low_confidence": 0, "jev_errors": 0, "avg_jev_latency_ms": 0.0,
-        }
-        total = routes["requests"]
-        counts = [
-            ("Luna", Config.FAST_MODEL, 45, 60),
-            ("Terra", Config.CHAT_MODEL, 25, 35),
-            ("Sol", Config.REASONING_MODEL, 10, 20),
-        ]
-        rows = []
-        statuses = []
-        for label, model, low, high in counts:
-            count = routes["by_model"].get(model, 0)
-            rate = round(count / total * 100, 1) if total else 0.0
-            status = "✅" if total and low <= rate <= high else ("⏳" if not total else "⚠️")
-            statuses.append(status)
-            rows.append((label, count, rate, low, high, status))
-
-        balance = "⏳ COLLECTING DATA" if not total else ("✅ HEALTHY" if all(s == "✅" for s in statuses) else "⚠️ WATCH")
-        sol_state = "⏳ COLLECTING DATA" if not total else ("✅ IN RANGE" if rows[2][5] == "✅" else "⚠️ OUT OF RANGE")
-        router_health = "✅ HEALTHY" if routes["jev_errors"] == 0 else "⚠️ CHECK"
-
-        embed = discord.Embed(
-            title="🌸 Akane AI Usage Dashboard",
-            description="当月のAI利用量とProduction Routerの稼働状況",
-            color=discord.Color.red(),
-        )
-        embed.add_field(
-            name="📊 AI USAGE",
-            value=(
-                f"Requests **{usage['requests']:,}**\n"
-                f"Input **{usage['input_tokens']:,}** / Output **{usage['output_tokens']:,}** tokens\n"
-                f"Total **{usage['input_tokens'] + usage['output_tokens']:,}** tokens"
-            ), inline=False,
-        )
-        current_ratio = usage["input_tokens"] / usage["output_tokens"] if usage["output_tokens"] else 0.0
-        previous_ratio = (
-            previous_usage["input_tokens"] / previous_usage["output_tokens"]
-            if previous_usage["output_tokens"] else 0.0
-        )
-        avg_input = usage["input_tokens"] / usage["requests"] if usage["requests"] else 0.0
-        avg_output = usage["output_tokens"] / usage["requests"] if usage["requests"] else 0.0
-        if previous_ratio > 0:
-            ratio_change = (current_ratio / previous_ratio - 1) * 100
-            efficiency_status = "⚠️ WATCH" if ratio_change >= 50 else "✅ STABLE"
-            baseline_line = f"Previous month **{previous_ratio:.1f}×** · Change **{ratio_change:+.1f}%**"
-        else:
-            efficiency_status = "⏳ COLLECTING BASELINE"
-            baseline_line = "Previous month **no baseline yet**"
-
-        embed.add_field(
-            name="⚡ TOKEN EFFICIENCY",
-            value=(
-                f"Input / Output **{current_ratio:.1f}×**\n"
-                f"Avg Input/request **{avg_input:,.0f}** · Output **{avg_output:,.0f}**\n"
-                f"{baseline_line}\n"
-                f"Efficiency **{efficiency_status}**"
-            ), inline=False,
-        )
-        embed.add_field(
-            name="🧠 MODEL ROUTING",
-            value="\n".join(f"{label} **{count:,}** · **{rate}%**" for label, count, rate, _, _, _ in rows),
-            inline=False,
-        )
-        embed.add_field(
-            name="🎯 TARGET RANGE",
-            value="\n".join(f"{status} {label} **{rate}%** · target {low}–{high}%" for label, _, rate, low, high, status in rows),
-            inline=False,
-        )
-        embed.add_field(
-            name="⚙️ ROUTER HEALTH",
-            value=(
-                f"Jev decisions **{routes['jev_decisions']:,}**\n"
-                f"Fallbacks **{routes['fallbacks']:,}** · Low confidence **{routes['low_confidence']:,}**\n"
-                f"Jev errors **{routes['jev_errors']:,}** · Avg latency **{routes['avg_jev_latency_ms']:,.1f} ms**"
-            ), inline=False,
-        )
-        embed.add_field(
-            name="📌 STATUS",
-            value=(
-                f"Routing balance **{balance}**\n"
-                f"Sol usage **{sol_state}**\n"
-                f"Jev Router **{router_health}**"
-            ), inline=False,
-        )
-        embed.set_footer(text="集計期間: 毎月1日 00:00 JST〜現在 / runtime履歴 最大1000件")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await send_usage_dashboard(self.bot, interaction)
 
     # ==========================================================================
     # Config Log

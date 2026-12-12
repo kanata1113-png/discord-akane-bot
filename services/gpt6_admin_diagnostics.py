@@ -12,17 +12,6 @@ TIER_TARGETS = (
 )
 
 
-def _command(group_cls, name: str):
-    for command in getattr(
-        group_cls,
-        "__discord_app_commands_group_children__",
-        (),
-    ):
-        if getattr(command, "name", None) == name:
-            return command
-    raise RuntimeError(f"admin command not found: {name}")
-
-
 def _tier_rows(routes: dict) -> list[tuple[str, str, int, float, int, int, str]]:
     total = int(routes.get("requests", 0) or 0)
     by_tier = routes.get("by_tier") or {}
@@ -57,10 +46,10 @@ def _feature_efficiency_rows(usage: dict) -> list[str]:
     return rows or ["⏳ no feature samples yet"]
 
 
-async def _usage_dashboard(self, interaction: discord.Interaction) -> None:
-    executor = getattr(self.bot.ai, "executor", None)
+async def send_usage_dashboard(bot, interaction: discord.Interaction) -> None:
+    executor = getattr(bot.ai, "executor", None)
     telemetry = getattr(executor, "cost_telemetry", None)
-    routing = getattr(self.bot.ai, "routing_telemetry", None)
+    routing = getattr(bot.ai, "routing_telemetry", None)
     since = telemetry.month_start_utc() if telemetry else None
     usage = telemetry.summary(since=since) if telemetry else {
         "requests": 0,
@@ -237,13 +226,3 @@ async def _usage_dashboard(self, interaction: discord.Interaction) -> None:
         )
     )
     await interaction.response.send_message(embed=embed, ephemeral=True)
-
-
-def install_gpt6_admin_diagnostics(group_cls) -> None:
-    """Patch read-only admin diagnostics without touching mutations."""
-    if getattr(group_cls, "_gpt6_diagnostics_installed", False):
-        return
-
-    dashboard_command = _command(group_cls, "ai_usagedashboard")
-    dashboard_command._callback = _usage_dashboard
-    group_cls._gpt6_diagnostics_installed = True

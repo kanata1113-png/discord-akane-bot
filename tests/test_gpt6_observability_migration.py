@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -96,13 +97,25 @@ def test_quality_cost_evaluator_distinguishes_luna_effort():
     assert result.route_match is False
 
 
-def test_admin_runtime_installs_gpt6_dashboard_callback():
-    import cogs.admin as admin_entrypoint
+@pytest.mark.asyncio
+async def test_admin_runtime_registers_gpt6_dashboard_callback():
+    from discord import app_commands
+    from cogs import admin
 
-    children = getattr(admin_entrypoint.AdminCommands, "__discord_app_commands_group_children__", ())
-    dashboard = next(command for command in children if command.name == "ai_usagedashboard")
-    assert dashboard.callback.__module__ == "services.gpt6_admin_diagnostics"
-    assert dashboard.callback.__name__ == "_usage_dashboard"
+    tree = SimpleNamespace(add_command=lambda group: registered.append(group))
+    registered: list[app_commands.Group] = []
+    await admin.setup(SimpleNamespace(tree=tree, ai=SimpleNamespace()))
+    dashboard = registered[0].get_command("ai_usagedashboard")
+    interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+
+    await dashboard.callback(dashboard.binding, interaction)
+
+    response = interaction.response.send_message.await_args.kwargs
+    assert response["ephemeral"] is True
+    fields = {field.name: field.value for field in response["embed"].fields}
+    assert "gpt-6-luna" in str(fields)
+    assert "ADVANCED" in str(fields)
+    assert "Terra" not in str(fields)
 
 
 def test_usage_telemetry_counts_all_three_luna_effort_tiers():
