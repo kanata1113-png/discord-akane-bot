@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from config import Config, JST
+from db_access import SQLiteStore
+from repositories.guild_repository import GuildRepository
 
 
 class DatabaseManager:
@@ -14,6 +16,7 @@ class DatabaseManager:
     ):
 
         self.path = db_path
+        self._guild_settings = GuildRepository(SQLiteStore(db_path))
 
     # ==========================================================================
     # Database Init
@@ -346,103 +349,11 @@ class DatabaseManager:
     # Guild Config
     # ==========================================================================
 
-    async def set_config(
-        self,
-        guild_id: int,
-        col: str,
-        val: int
-    ):
+    async def set_config(self, guild_id: int, col: str, val: int) -> None:
+        await self._guild_settings.set_config(guild_id, col, val)
 
-        allowed_columns = {
-            "welcome_ch",
-            "log_ch",
-            "starboard_ch",
-            "auto_chat_ch",
-        }
-
-        if col not in allowed_columns:
-
-            raise ValueError(
-                f"Invalid guild config column: {col}"
-            )
-
-        current = await self._fetchone(
-            """
-            SELECT guild_id
-            FROM guild_settings
-            WHERE guild_id=?
-            """,
-            (
-                guild_id,
-            )
-        )
-
-        if current:
-
-            await self._execute(
-                f"""
-                UPDATE guild_settings
-                SET {col}=?
-                WHERE guild_id=?
-                """,
-                (
-                    val,
-                    guild_id
-                )
-            )
-
-        else:
-
-            await self._execute(
-                f"""
-                INSERT INTO guild_settings
-                (
-                    guild_id,
-                    {col}
-                )
-                VALUES (?, ?)
-                """,
-                (
-                    guild_id,
-                    val
-                )
-            )
-
-    async def get_config(
-        self,
-        guild_id: int,
-        col: str
-    ) -> Optional[int]:
-
-        allowed_columns = {
-            "welcome_ch",
-            "log_ch",
-            "starboard_ch",
-            "auto_chat_ch",
-        }
-
-        if col not in allowed_columns:
-
-            raise ValueError(
-                f"Invalid guild config column: {col}"
-            )
-
-        result = await self._fetchone(
-            f"""
-            SELECT {col}
-            FROM guild_settings
-            WHERE guild_id=?
-            """,
-            (
-                guild_id,
-            )
-        )
-
-        return (
-            result[0]
-            if result
-            else None
-        )
+    async def get_config(self, guild_id: int, col: str) -> Optional[int]:
+        return await self._guild_settings.get_config(guild_id, col)
 
     # ==========================================================================
     # XP / Level
